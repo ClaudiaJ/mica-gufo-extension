@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "name": "mica",
+  "version": "0.1.0",
+  "api_version": ">= 0.3.156",
+  "entry": "mica_register",
+  "registration_target": "gufo_mica",
+  "depends": [
+    "qwen"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "providers": [
+    {
+      "id": "mica-4b",
+      "capability": "decision",
+      "keys": [
+        "gguf:mica"
+      ],
+      "model_ids": [
+        "mica-v0.5-4b",
+        "mica-v0.5:4b"
+      ],
+      "target": "gufo_mica_hip",
+      "entry": "mica_provider_register"
+    }
+  ],
+  "options": [
+    {
+      "name": "--calibration",
+      "type": "path",
+      "commands": [
+        "serve decision",
+        "decide"
+      ],
+      "providers": [
+        "mica-4b"
+      ],
+      "help": "Mica calibration JSON file (temperature and optional noul_logit_bias)"
+    },
+    {
+      "name": "--seqs",
+      "type": "integer",
+      "commands": [
+        "serve decision",
+        "decide"
+      ],
+      "providers": [
+        "mica-4b"
+      ],
+      "help": "Parallel question suffixes per batched pass (default: 8; 1 disables batching)"
+    }
+  ],
+  "targets": {
+    "gufo_mica": {
+      "requires": []
+    },
+    "gufo_mica_hip": {
+      "requires": [
+        "hip"
+      ]
+    },
+    "mica_contract_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    }
+  },
+  "licenses": [
+    "LICENSE"
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "schema": "gufo-model-bench/1",
+  "category": "decision",
+  "model": {
+    "id": "mica-v0.5-4b",
+    "docs": "mica",
+    "label": "Mica v0.5 4B"
+  },
+  "files": {
+    "weights": "mica-v0.5-4b-Q8_0.gguf"
+  },
+  "variants": {
+    "default": {
+      "label": "Q8_0",
+      "requires": [
+        "weights"
+      ]
+    }
+  },
+  "gufo": {
+    "service": "decision",
+    "readiness": "/ready",
+    "args": [
+      "--context",
+      "32768",
+      "--seqs",
+      "8"
+    ]
+  },
+  "tables": {
+    "requests": {
+      "title": "Decision requests",
+      "description": "One text decision request at a time; words measure the state text beside the questions.",
+      "fixed": {
+        "concurrency": 1
+      },
+      "axes": [
+        "workload",
+        "input_words",
+        "questions"
+      ],
+      "metrics": [
+        "request_median_s",
+        "decisions_per_s",
+        "input_tok_s"
+      ],
+      "points": [
+        {
+          "workload": "text",
+          "input_words": 32,
+          "questions": 1
+        },
+        {
+          "workload": "text",
+          "input_words": 512,
+          "questions": 1
+        },
+        {
+          "workload": "text",
+          "input_words": 4096,
+          "questions": 1
+        },
+        {
+          "workload": "text",
+          "input_words": 512,
+          "questions": 16
+        }
+      ]
+    },
+    "loading": {
+      "title": "Loading time",
+      "fixed": {},
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "load_ready_s"
+      ]
+    },
+    "memory": {
+      "title": "Memory occupation",
+      "description": "Peak device memory of the server over its longest canonical text request and the 16-question request.",
+      "fixed": {},
+      "axes": [
+        "workload"
+      ],
+      "metrics": [
+        "peak_device_memory_bytes"
+      ],
+      "points": [
+        {
+          "workload": "text"
+        }
+      ]
+    }
+  }
+}
