@@ -27,14 +27,14 @@
   batching agreement vs single-question (`max |Δp| = 0.00e+00`), and
   shared-state prefix cache reuse (`18.9–19.2×` speedup, `repeat Δ = 0.00e+00`).
 
-## Experimental `--long-input` Evidence (Omitted from `v0.1.0`, Target `v0.2.0`)
+## Opt-In `--long-input` Evidence (`v0.2.0`, `cut=20, ext=128`)
 
-`v0.1.0` ships **exact prefill only** with zero `--long-input` code or options.
-Independent Part B evaluation on `Mica-v0.5-4B-Q8_0` (`gfx1151`, `gpu-8060s`,
-`pr/mica-long-input-proven` @ `9fba721d`) established the following evidence
-for a future `v0.2.0` opt-in `--long-input` release:
+`v0.2.0` ships opt-in `--long-input` (`cut=20, ext=128`, fixed without debug
+env overrides, single-slot snapshot VRAM, incremental `long_start` caching)
+backed by independent Part B evaluation on `Mica-v0.5-4B-Q8_0` (`gfx1151`,
+`gpu-8060s`):
 
-- **Synthetic GPU Kernel Parity (`mica_upper_stale_parity_test`):** All 6/6
+- **Synthetic GPU Kernel Parity (`qwen_upper_stale_parity_test`):** All 6/6
   sub-tests passed against an independent scalar CPU/FP32 upper-stale reference
   (`conv_max_abs = 7.75e-7`, `deltanet_max_abs = 3.17e-8`,
   `logit_fp32kv_vs_cpu = 1.14e-5`, forced fallback vs row-split `2.15e-6`,

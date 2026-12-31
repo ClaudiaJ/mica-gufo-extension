@@ -77,6 +77,11 @@ struct RenderedMicaPrompt {
 /// Returns the fixed system prompt string used by Mica.
 [[nodiscard]] std::string_view MicaSystemPrompt() noexcept;
 
+/// Returns the static chat + `<state>` prefix shared by every rendered Mica
+/// prompt prior to the state payload (safe across BPE boundaries for object,
+/// array, string, number, empty, and leading-newline states).
+[[nodiscard]] std::string MicaHeaderPrefix();
+
 /// Validates and expands a `/v1/systemone` JSON request.
 /// Throws `std::invalid_argument` on contract violations.
 [[nodiscard]] ParsedSystemOneRequest ParseSystemOneRequest(
@@ -131,6 +136,60 @@ enum class MicaCancelRecovery : std::uint8_t {
   return pinned_len > 0 ? MicaCancelRecovery::kRestorePinnedState
                         : MicaCancelRecovery::kResetExecutor;
 }
+
+/// Split ranges for `--long-input` prefill over `[lo, hi)`:
+///   - `[head_exact_lo, head_exact_hi)`: system prompt / header prefix (always
+///   exact)
+///   - `[long_lo, long_hi)`: long state body running with `upper_stale_cut`
+///   - `[exact_lo, exact_hi)`: trailing exact tail before `</state>`
+struct LongInputSplit {
+  std::size_t head_exact_lo{0};
+  std::size_t head_exact_hi{0};
+  std::size_t long_lo{0};
+  std::size_t long_hi{0};
+  std::size_t exact_lo{0};
+  std::size_t exact_hi{0};
+};
+
+[[nodiscard]] LongInputSplit ComputeLongInputSplit(
+    std::size_t lo, std::size_t hi, std::size_t long_start,
+    std::size_t exact_header_end = 0) noexcept;
+
+/// Whether a cached state prefix of length `cached_len` (built with
+/// `cached_long_start` when `active_long` is true) can be incrementally
+/// extended to `target_len` with `target_long_start` without creating a
+/// `[STALE|EXACT|STALE|EXACT]` sandwich.
+[[nodiscard]] constexpr bool CanExtendCachedState(
+    std::size_t cached_len, std::size_t target_len, bool active_long,
+    std::size_t cached_long_start, std::size_t target_long_start) noexcept {
+  if (cached_len == 0 || cached_len >= target_len)
+    return false;
+  if (!active_long)
+    return true;
+  // Pure-stale snapshot ending at `cached_long_start` (no exact tail baked in)
+  // can be extended across any growing transcript where `target_long_start >=
+  // cached_len`, resuming stale prefill at `cached_len` before running the new
+  // exact tail `[target_long_start, target_len)`.
+  if (cached_len == cached_long_start)
+    return target_long_start >= cached_len;
+  return target_long_start == cached_long_start &&
+         cached_long_start <= cached_len;
+}
+
+/// Partitions unique prompts in a single request into exact vs `--long-input`
+/// groups. When any prompt in the batch requires exact state for the shared
+/// `state_cut`, all prompts reuse that exact state instead of switching caches
+/// and redundantly re-prefilling `[header_len, state_cut)` in stale mode.
+struct LongInputPartition {
+  std::size_t long_start{0};
+  std::vector<std::size_t> exact_group;
+  std::vector<std::size_t> long_group;
+};
+
+[[nodiscard]] LongInputPartition PartitionLongInputBatch(
+    bool long_input_enabled, bool matches_header, std::size_t header_len,
+    std::size_t state_cut, std::span<const std::size_t> prompt_lengths,
+    std::size_t min_prompt_tokens, std::size_t exact_tail_tokens);
 
 }  // namespace gufo::models::qwen::mica
 

@@ -161,6 +161,7 @@ def run_suite(
     base_url: str,
     context_tokens: int,
     server_log_path: Path | None = None,
+    long_input_mode: bool = False,
 ) -> dict[str, Any]:
     receipt: dict[str, Any] = {"checks": {}}
 
@@ -441,6 +442,55 @@ def run_suite(
     }
     print(f"[PASS] In-flight client disconnect (499/cancel log={saw_499_log}) + clean recovery ({t_rec*1000:.1f} ms)")
 
+    # 13. When running with --long-input, verify growing multi-turn transcript
+    # incremental `long_start` cache parity vs cold + short/long mode switching.
+    if long_input_mode:
+        entries = [
+            f"[turn {i:03d}] service=worker-{i%9} status=ok p95={10 + (i * 5) % 25}ms "
+            f"note='validated shard checksum {i:04x} without errors or retries.'"
+            for i in range(1, 95)
+        ]
+        turn_states = [
+            {"transcript": "\n".join(entries[:60])},
+            {"transcript": "\n".join(entries[:75])},
+            {"transcript": "\n".join(entries[:90])},
+        ]
+        turn_q = {
+            "has_error": {
+                "type": "noul",
+                "instructions": "Does `transcript` report any error or outage?",
+            }
+        }
+        # Bust cache, then run growing turns back-to-back (incremental)
+        http_json(base_url, "POST", "/v1/systemone", {"state": {"bust": "grow_start"}, "questions": turn_q})
+        inc_probs: list[float] = []
+        inc_ms: list[float] = []
+        for st in turn_states:
+            s_i, b_i, t_i = http_json(base_url, "POST", "/v1/systemone", {"state": st, "questions": turn_q})
+            require(s_i == 200 and isinstance(b_i, dict), f"long-input incremental turn failed: {s_i} {b_i}")
+            inc_probs.append(float(b_i["answers"]["has_error"]["noul"]))
+            inc_ms.append(t_i * 1000.0)
+        # Re-run each turn cold (bust cache before each) and assert parity <= 1e-4
+        cold_probs: list[float] = []
+        cold_ms: list[float] = []
+        for idx, st in enumerate(turn_states):
+            http_json(base_url, "POST", "/v1/systemone", {"state": {"bust": f"cold_{idx}"}, "questions": turn_q})
+            s_c, b_c, t_c = http_json(base_url, "POST", "/v1/systemone", {"state": st, "questions": turn_q})
+            require(s_c == 200 and isinstance(b_c, dict), f"long-input cold turn failed: {s_c} {b_c}")
+            cold_probs.append(float(b_c["answers"]["has_error"]["noul"]))
+            cold_ms.append(t_c * 1000.0)
+        max_dp = max(abs(a - b) for a, b in zip(inc_probs, cold_probs))
+        require(max_dp <= 1e-4, f"long-input incremental cache drifted from cold: max|dp|={max_dp}")
+        receipt["checks"]["long_input_growing_transcript"] = {
+            "max_abs_dp_vs_cold": max_dp,
+            "inc_ms": [round(x, 1) for x in inc_ms],
+            "cold_ms": [round(x, 1) for x in cold_ms],
+        }
+        print(
+            f"[PASS] --long-input growing 3-turn transcript incremental cache "
+            f"(max|dp|={max_dp:.2e}, T3 cold={cold_ms[-1]:.1f}ms vs inc={inc_ms[-1]:.1f}ms)"
+        )
+
     return receipt
 
 
@@ -452,6 +502,7 @@ def main() -> None:
     parser.add_argument("--model", help="Path to Mica GGUF model (required with --gufo)")
     parser.add_argument("--context", type=int, default=8192, help="Context token limit (default: 8192)")
     parser.add_argument("--seqs", type=int, default=8, help="--seqs value when spawning gufo (default: 8)")
+    parser.add_argument("--long-input", action="store_true", help="Enable --long-input (cut=20, ext=128) and run growing-transcript checks")
     parser.add_argument("--extensions-dir", help="Optional GUFO_EXTENSIONS_DIR for loadable module testing")
     parser.add_argument("--ready-timeout", type=float, default=120.0, help="Seconds to wait for /ready")
     parser.add_argument("--receipt-json", help="Optional path to write machine-readable receipt JSON")
@@ -492,6 +543,8 @@ def main() -> None:
                 "--port",
                 str(port),
             ]
+            if args.long_input:
+                cmd.append("--long-input")
             with temp_log.open("w", encoding="utf-8") as log_f:
                 proc = subprocess.Popen(
                     cmd,
@@ -502,7 +555,7 @@ def main() -> None:
                 )
             wait_ready(base_url, proc, args.ready_timeout)
 
-        receipt = run_suite(base_url, args.context, log_path)
+        receipt = run_suite(base_url, args.context, log_path, long_input_mode=args.long_input)
         receipt["passed"] = True
         if args.receipt_json:
             Path(args.receipt_json).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

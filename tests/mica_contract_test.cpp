@@ -276,6 +276,43 @@ void TestLocalMicaGgufIfPresent() {
             << ", Yes=" << tok->Encode("Yes", label_opts)[0]
             << ", A=" << tok->Encode("A", label_opts)[0]
             << ", IM=" << tok->Encode("IM", label_opts)[0] << "\n";
+
+  // Verify BPE header prefix matching (`MatchesHeader` semantics) across all
+  // JSON state shapes: object, array, string, number, empty object, plus empty
+  // and leading-newline strings.
+  const gufo::tokenization::TokenizerOptions prompt_opts{
+      .add_bos = false, .add_eos = false, .parse_special_tokens = true};
+  const std::string header_text = MicaHeaderPrefix();
+  const auto header_tokens = tok->Encode(header_text, prompt_opts);
+  Require(!header_tokens.empty(), "MicaHeaderPrefix tokenized to non-empty");
+
+  const std::vector<std::pair<std::string, std::string>> state_shapes = {
+      {"object", R"({"k": 1, "m": "ok"})"},
+      {"array", R"([1, 2, "three"])"},
+      {"string", R"("hello world")"},
+      {"number", R"(42)"},
+      {"empty_object", R"({})"},
+      {"empty_string", R"("")"},
+      {"leading_newline_string", R"("\nleading newline")"},
+  };
+  for (const auto& [shape_name, state_json] : state_shapes) {
+    const auto req = gufo::json::parse(
+        R"({"state": )" + state_json +
+        R"(, "questions": {"q": {"type": "noul", "instructions": "Is ok?"}}})");
+    const auto parsed = ParseSystemOneRequest(req);
+    const std::string prompt = RenderMicaPrompt(parsed.plain_rows[0]);
+    const auto ids = tok->Encode(prompt, prompt_opts);
+    const std::size_t limit = ids.size() > 0 ? (ids.size() - 1) : 0;
+    const bool matches =
+        header_tokens.size() <= limit &&
+        std::equal(header_tokens.begin(), header_tokens.end(), ids.begin());
+    Require(matches,
+            "MatchesHeader failed for state shape '" + shape_name +
+                "' (header_len=" + std::to_string(header_tokens.size()) + ")");
+  }
+  std::cout << "Mica GGUF header boundary OK: " << state_shapes.size() << "/"
+            << state_shapes.size() << " state shapes matched ("
+            << header_tokens.size() << " header tokens)\n";
 }
 
 }  // namespace
@@ -465,6 +502,54 @@ void TestCancellationRecoveryHygiene() {
           "suffix cancel without pinned prefix must reset executor");
 }
 
+void TestLongInputSplitAndInvariants() {
+  {
+    const auto s = ComputeLongInputSplit(0, 100, 40);
+    Require(s.head_exact_lo == 0 && s.head_exact_hi == 0 && s.long_lo == 0 &&
+                s.long_hi == 40 && s.exact_lo == 40 && s.exact_hi == 100,
+            "prefill spanning long_start");
+  }
+  {
+    const auto s = ComputeLongInputSplit(40, 100, 40);
+    Require(s.long_lo == 40 && s.long_hi == 40 && s.exact_lo == 40 &&
+                s.exact_hi == 100,
+            "prefill starting at long_start");
+  }
+  {
+    const auto s = ComputeLongInputSplit(0, 2000, 1872, 70);
+    Require(s.head_exact_lo == 0 && s.head_exact_hi == 70 && s.long_lo == 70 &&
+                s.long_hi == 1872 && s.exact_lo == 1872 && s.exact_hi == 2000,
+            "system prompt stays exact while state body runs stale");
+  }
+  Require(CanExtendCachedState(500, 900, false, 0, 0),
+          "exact mode permits incremental extension");
+  Require(CanExtendCachedState(1872, 3000, true, 1872, 2872),
+          "long mode permits growing transcript extension from pure-stale "
+          "long_start snapshot");
+  Require(CanExtendCachedState(1872, 2000, true, 1872, 1872),
+          "long mode permits re-running exact tail from pure-stale snapshot");
+  Require(!CanExtendCachedState(1872, 2000, true, 1872, 1600),
+          "long mode forbids shifting target_long_start earlier");
+  Require(!CanExtendCachedState(2000, 3000, true, 1872, 2872),
+          "long mode forbids stale-after-exact sandwich growth");
+  {
+    const std::vector<std::size_t> all_long = {1150, 1400};
+    const auto part =
+        PartitionLongInputBatch(true, true, 70, 950, all_long, 1024, 128);
+    Require(part.long_start == 822 && part.exact_group.empty() &&
+                part.long_group.size() == 2,
+            "all-long batch uses long_group");
+  }
+  {
+    const std::vector<std::size_t> mixed = {1000, 1150, 980, 1400};
+    const auto part =
+        PartitionLongInputBatch(true, true, 70, 950, mixed, 1024, 128);
+    Require(part.long_start == 0 && part.long_group.empty() &&
+                part.exact_group.size() == 4,
+            "mixed batch reuses exact state");
+  }
+}
+
 int main() {
   TestCodebook();
   TestEscapeSpecial();
@@ -474,6 +559,7 @@ int main() {
   TestCancellationRecoveryHygiene();
   TestMultiAndScoreMath();
   TestCalibrationAndValidation();
+  TestLongInputSplitAndInvariants();
   TestUpstreamContractCases();
   TestLocalMicaGgufIfPresent();
   std::cout << "mica_contract_test: ALL PASSED\n";

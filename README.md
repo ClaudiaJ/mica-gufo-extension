@@ -12,12 +12,17 @@ Out-of-tree [Gufo](https://github.com/gufo-org/gufo) decision extension for
   compile GPU-free probes and contract tests and report `mica-4b` as
   `available=false`)
 - **Gufo API floor:** `>= 0.3.156` (`pr/decision-api-errors-cancel` +
-  `pr/qwen-hip-export`, depending on in-tree `qwen`)
+  `pr/qwen-hip-export` + `pr/qwen-upper-stale-prefill`, plus `pr/qwen-wmma-16h`
+  for `{16, 4, 256}` WMMA FlashAttention, depending on in-tree `qwen`)
 
-## Features (v0.1.0)
+## Features (v0.2.0)
 
 - Exact single-pass prefill + packed 257-row codebook (`No`/`Yes` + `A..IM`)
   with `ComputeSubsetLogits` for zero wasted vocab matmul work.
+- Opt-in `--long-input` upper-stale prefill (`cut=20, ext=128` for prompts over
+  1,024 tokens) with single-slot bounded snapshot VRAM and incremental
+  `long_start` caching for growing multi-turn transcripts (`4.16×–4.83×`
+  per-turn speedup, `0.00e+00` delta vs cold).
 - Two-tier prefix caching: fixed system-header snapshot + shared `<state>`
   snapshot across questions and across consecutive requests sharing the same
   state.

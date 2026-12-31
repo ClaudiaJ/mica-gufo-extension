@@ -419,6 +419,15 @@ std::string_view MicaSystemPrompt() noexcept {
   return kSystemPrompt;
 }
 
+std::string MicaHeaderPrefix() {
+  std::string header;
+  header.reserve(kSystemPrompt.size() + 64);
+  header.append("<|im_start|>system\n");
+  header.append(kSystemPrompt);
+  header.append("<|im_end|>\n<|im_start|>user\n<state>");
+  return header;
+}
+
 std::string EscapeSpecial(std::string_view text) {
   std::string out;
   out.reserve(text.size());
@@ -1017,6 +1026,60 @@ json::Value BuildSystemOneResponse(
   response["usage"] = std::move(usage);
   response["latency_ms"] = std::round(latency_ms * 10.0) / 10.0;
   return response;
+}
+
+LongInputSplit ComputeLongInputSplit(std::size_t lo, std::size_t hi,
+                                     std::size_t long_start,
+                                     std::size_t exact_header_end) noexcept {
+  if (hi <= lo) {
+    return {lo, lo, lo, lo, hi, hi};
+  }
+  if (long_start == 0) {
+    return {lo, lo, lo, lo, lo, hi};
+  }
+  const std::size_t head_end = std::min(std::max(lo, exact_header_end), hi);
+  const std::size_t stale_end = std::min(std::max(head_end, long_start), hi);
+  return {lo, head_end, head_end, stale_end, stale_end, hi};
+}
+
+LongInputPartition PartitionLongInputBatch(
+    bool long_input_enabled, bool matches_header, std::size_t header_len,
+    std::size_t state_cut, std::span<const std::size_t> prompt_lengths,
+    std::size_t min_prompt_tokens, std::size_t exact_tail_tokens) {
+  LongInputPartition out;
+  const std::size_t candidate =
+      (long_input_enabled && matches_header && state_cut > header_len)
+          ? std::max(header_len, state_cut > exact_tail_tokens
+                                     ? state_cut - exact_tail_tokens
+                                     : 0)
+          : 0;
+  if (candidate <= header_len) {
+    out.exact_group.reserve(prompt_lengths.size());
+    for (std::size_t i = 0; i < prompt_lengths.size(); ++i) {
+      out.exact_group.push_back(i);
+    }
+    return out;
+  }
+  for (std::size_t i = 0; i < prompt_lengths.size(); ++i) {
+    const std::size_t len = prompt_lengths[i];
+    if (len > min_prompt_tokens && candidate + 1 < len) {
+      out.long_group.push_back(i);
+    } else {
+      out.exact_group.push_back(i);
+    }
+  }
+  if (!out.exact_group.empty() && !out.long_group.empty()) {
+    out.exact_group.clear();
+    out.exact_group.reserve(prompt_lengths.size());
+    for (std::size_t i = 0; i < prompt_lengths.size(); ++i) {
+      out.exact_group.push_back(i);
+    }
+    out.long_group.clear();
+    out.long_start = 0;
+  } else if (!out.long_group.empty()) {
+    out.long_start = candidate;
+  }
+  return out;
 }
 
 }  // namespace gufo::models::qwen::mica
