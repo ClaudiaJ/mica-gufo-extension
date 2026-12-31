@@ -50,7 +50,8 @@ cmake -B build-cpu -DENGINE_ENABLE_HIP=OFF -DBUILD_TESTING=ON \
   -DGUFO_EXTENSIONS="qwen;mica" \
   -DGUFO_EXTENSION_DIRS=/path/to/mica-gufo-extension
 cmake --build build-cpu --target gufo mica_contract_test --parallel
-./build-cpu/mica_contract_test
+ctest --test-dir build-cpu -R mica_contract_test --output-on-failure
+# or directly: ./build-cpu/extensions/build/mica/build/mica_contract_test
 ./build-cpu/gufo diagnose --section extensions --json
 ```
 
@@ -62,7 +63,8 @@ cmake -B build-gpu -DENGINE_ENABLE_HIP=ON -DGPU_TARGETS=gfx1151 \
   -DGUFO_EXTENSIONS="qwen;mica" \
   -DGUFO_EXTENSION_DIRS=/path/to/mica-gufo-extension
 cmake --build build-gpu --target gufo mica_contract_test --parallel
-GUFO_TEST_MICA_MODEL=/path/to/mica-v0.5-4b-Q8_0.gguf ./build-gpu/mica_contract_test
+GUFO_TEST_MICA_MODEL=/path/to/mica-v0.5-4b-Q8_0.gguf \
+  ./build-gpu/extensions/build/mica/build/mica_contract_test
 ```
 
 ### Linux loadable module (`gufo-ext-mica.so` / `gufo extension install`)
@@ -96,7 +98,8 @@ python3 tests/functional/d1_mica.py --url http://127.0.0.1:8080
 - Text-only decision model (`--mmproj`, image, and audio payloads are rejected
   with HTTP `400`).
 - `--long-input` approximate upper-layer prefill is intentionally omitted from
-  `v0.1.0` pending GPU parity and boundary-ECE confirmation gates.
+  `v0.1.0` (exact prefill only); see [QUALITY.md](docs/QUALITY.md) for the
+  `cut=20, ext=128` verification evidence targeting a future `v0.2.0` release.
 
 ## Release History
 

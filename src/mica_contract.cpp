@@ -573,8 +573,10 @@ ParsedSystemOneRequest ParseSystemOneRequest(const json::Value& request) {
     if (kind == JudgmentKind::kNoul) {
       if (criteria == nullptr || criteria->is_null() ||
           (criteria->is_object() && criteria->empty())) {
-        row.candidates.push_back({.id = "false", .text = "No"});
-        row.candidates.push_back({.id = "true", .text = "Yes"});
+        row.candidates.push_back(
+            {.id = "false", .text = "No", .description = {}, .ordinal = {}});
+        row.candidates.push_back(
+            {.id = "true", .text = "Yes", .description = {}, .ordinal = {}});
       } else {
         if (!criteria->is_object() || criteria->size() != 2) {
           throw std::invalid_argument("Noul question '" + qid +
@@ -594,8 +596,10 @@ ParsedSystemOneRequest ParseSystemOneRequest(const json::Value& request) {
                 "' criteria must contain false and true");
           }
           const std::string_view fallback = lower == "false" ? "No" : "Yes";
-          row.candidates.push_back(
-              {.id = lower, .text = ExtractText(&cv, fallback)});
+          row.candidates.push_back({.id = lower,
+                                    .text = ExtractText(&cv, fallback),
+                                    .description = {},
+                                    .ordinal = {}});
         }
         if (!saw_false || !saw_true) {
           throw std::invalid_argument("Noul question '" + qid +
@@ -616,7 +620,10 @@ ParsedSystemOneRequest ParseSystemOneRequest(const json::Value& request) {
               "Choice question '" + qid +
               "' candidate IDs must be unique non-empty strings");
         }
-        row.candidates.push_back({.id = ck, .text = ExtractText(&cv, ck)});
+        row.candidates.push_back({.id = ck,
+                                  .text = ExtractText(&cv, ck),
+                                  .description = {},
+                                  .ordinal = {}});
       }
     } else {
       const std::size_t limit = kMaxCandidates - (allow_cannot_grade ? 1U : 0U);
@@ -630,12 +637,15 @@ ParsedSystemOneRequest ParseSystemOneRequest(const json::Value& request) {
       for (std::size_t idx = 0; idx < items.size(); ++idx) {
         row.candidates.push_back({.id = std::to_string(idx),
                                   .text = ExtractText(&items[idx]),
+                                  .description = {},
                                   .ordinal = static_cast<int>(idx)});
       }
       if (allow_cannot_grade) {
         row.candidates.push_back(
             {.id = "cannot_grade",
-             .text = "Cannot grade from the supplied state"});
+             .text = "Cannot grade from the supplied state",
+             .description = {},
+             .ordinal = {}});
       }
     }
 
@@ -673,8 +683,9 @@ ParsedSystemOneRequest ParseSystemOneRequest(const json::Value& request) {
         inc.multi_of = row.id;
         inc.multi_option = cand.id;
         inc.question = InclusionQuestion(row, cand);
-        inc.candidates = {{.id = "true", .text = "True"},
-                          {.id = "false", .text = "False"}};
+        inc.candidates = {
+            {.id = "true", .text = "True", .description = {}, .ordinal = {}},
+            {.id = "false", .text = "False", .description = {}, .ordinal = {}}};
         parsed.expanded_rows.push_back(std::move(inc));
       }
       parsed.multi_rows.push_back(std::move(row));
