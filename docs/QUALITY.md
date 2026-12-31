@@ -73,12 +73,28 @@ for a future `v0.2.0` opt-in `--long-input` release:
     6.79s`, gate `>= 1.35×`), `16k = 1.561×` (`95.93s -> 61.47s`, gate
     `>= 1.50×`), `24k = 1.584×` (`114.49s -> 72.28s`), `+0 MiB` peak GTT delta
     (`6991 -> 6991 MiB`) with single-slot snapshot eviction.
-- **Measurement Caveats (Kept Visible):**
-  - **Upstream Gufo `>8k` LDS attention cliff:** Above `8,192` tokens,
-    `BatchedAttentionScoresFitLds` falls back to scalar attention (`7.1k =
-    10.2s` vs `14.3k = 95.9s` exact / `61.5s` `cut=20`), so the `16k` sealed
-    `confirm` evaluation used a stratified `N=24` subset (`8` S1 + `4` each
-    S2–S5) rather than all `108` `16k` `confirm` prompts.
+- **Measurement Caveats (Kept Visible) & Follow-Up Optimizations:**
+  - **Root cause & fix for the `>8k` attention cliff (`pr/qwen-wmma-16h`):**
+    Upstream Gufo's `LaunchQwenWmmaAttention` previously admitted only
+    `{24, 4, 256}` (Qwen3.8-27B), forcing Mica-4B (`{16, 4, 256}`, 4:1 GQA)
+    onto scalar `LaunchBatchedAttention` at every length (`7.1k = 10.2s` vs
+    `14.3k = 95.9s` exact). Adding `WmmaCausalAttention16` (`{16, 4, 256}`,
+    `0` regression across all `1,053` existing kernels, FP64 oracle `rel <=
+    3.1e-4`) eliminates the cliff and scales linearly (`gfx1151`, `Q=1` cold):
+    - `1,349` tok: `578.8 ms -> 430.3 ms` exact (`1.34×`) / `351.9 ms` `cut=20`
+    - `3,660` tok: `2,407.2 ms -> 1,177.3 ms` exact (`2.04×`) / `892.3 ms` `cut=20`
+    - `7,068` tok: `10,185.0 ms -> 2,326.3 ms` exact (`4.38×`) / `1,699.5 ms` `cut=20` (`5.99×` vs prior exact)
+    - `14,280` tok: `95,928.0 ms -> 4,900.0 ms` exact (`19.58×`) / `3,513.7 ms` `cut=20` (`27.30×` vs prior exact)
+    - `22,257` tok: `114,486.4 ms -> 8,020.4 ms` exact (`14.27×`) / `6,199.1 ms` `cut=20` (`18.47×` vs prior exact)
+    - Stratified 21-prompt (`38`-judgment, `1.5k–16k`) confirm spot-check vs
+      prior scalar baseline: `0/38` flips in both exact (`mean |Δp| = 0.0031`)
+      and `cut=20` (`mean |Δp| = 0.0029`).
+  - **Incremental `long_start` caching for growing multi-turn transcripts
+    (`pr/mica-long-input-proven`):** Snapshotting `--long-input` state at
+    `long_start` (before the exact tail) lets growing agent transcripts resume
+    stale prefill directly from `prev_long_start`: 4-turn transcript (`6.5k ->
+    7.5k -> 8.5k -> 9.4k` tok) ran at flat `445–492 ms/turn` (`4.16×–4.83×` vs
+    cold) with `0.00e+00` max probability delta vs cold `--long-input`.
   - **Finite-sample 10-bin `ΔECE_boundary` bootstrap width:** At `N_boundary =
     99` on `confirm`, the grouped-bootstrap 95% CI on 10-bin equal-mass
     `ΔECE_boundary` is wide (`[-0.0616, +0.0572]`, equal-width `[-0.0366,
