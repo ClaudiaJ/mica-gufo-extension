@@ -36,6 +36,15 @@ constexpr std::uint32_t kDefaultMaxContext = 32768;
 constexpr std::size_t kDefaultSeqs = 8;
 constexpr float kRmsNormEps = 1e-6F;
 
+template<typename Executor>
+constexpr bool kHasSharedPrefixSuffixHidden = requires(
+    Executor& e, std::uint32_t pin_len,
+    std::span<const std::span<const tokenization::TokenId>> suffixes) {
+  {
+    e.ForwardSharedPrefixSuffixHidden(pin_len, suffixes)
+  } -> std::convertible_to<std::vector<float>>;
+};
+
 struct CancellationGuard {
   hip::QwenGpuExecutor* executor;
   explicit CancellationGuard(hip::QwenGpuExecutor* exec,
@@ -262,14 +271,12 @@ public:
                         state_cut, shared, is_cancelled);
       in_prefix_prep = false;
 
-      // Stock-upstream exact suffix scoring (`>= 0.3.157`): each unique suffix
-      // restores the pinned prefix state (zero-copy rollback), prefills only
-      // the short question suffix with compute_logits=false, copies the 10 KiB
-      // final hidden vector, and projects onto the host-decoded 257-row
-      // codebook. (`seqs_` is reserved for the upcoming unified-loop suffix
-      // batching follow-up PR.)
-      (void)seqs_;
-      for (std::size_t u = 0; u < unique_indices.size(); ++u) {
+      // Score unique suffixes against the pinned prefix state. When built
+      // against Gufo with Option 3 ForwardSharedPrefixSuffixHidden (unified
+      // prefill loop + Hydragen prefix-suffix cascade) and seqs_ > 1, pack up
+      // to seqs_ suffixes per batch; otherwise run the stock-upstream >=0.3.157
+      // sequential RestoreState + CopyLastHidden path.
+      auto score_one_sequential = [&](std::size_t u) {
         check_cancelled();
         const std::size_t idx = unique_indices[u];
         const auto& tokens = prompts[idx];
@@ -313,6 +320,69 @@ public:
         }
         unique_dists[u] =
             CalibratedDistribution(candidate_logits, row->kind, calibration_);
+      };
+
+      bool used_batched = false;
+      if constexpr (kHasSharedPrefixSuffixHidden<hip::QwenGpuExecutor>) {
+        if (use_codebook && pin_len > 0 && seqs_ > 1 &&
+            unique_indices.size() >= 2) {
+          used_batched = true;
+          const std::size_t max_batch = executor_->GetMaxPromptBatch();
+          const std::size_t hidden_size = codebook_.hidden_size;
+          std::size_t u = 0;
+          while (u < unique_indices.size()) {
+            check_cancelled();
+            std::vector<std::span<const tokenization::TokenId>> chunk_spans;
+            std::vector<std::size_t> chunk_u;
+            std::size_t chunk_tokens = 0;
+            while (u < unique_indices.size() && chunk_u.size() < seqs_) {
+              const auto& tokens = prompts[unique_indices[u]];
+              const std::size_t slen = tokens.size() - pin_len;
+              if (slen == 0 || slen > max_batch) {
+                break;
+              }
+              if (!chunk_u.empty() && chunk_tokens + slen > max_batch) {
+                break;
+              }
+              chunk_spans.emplace_back(tokens.data() + pin_len, slen);
+              chunk_u.push_back(u);
+              chunk_tokens += slen;
+              ++u;
+            }
+            if (chunk_u.size() >= 2) {
+              const auto hiddens = executor_->ForwardSharedPrefixSuffixHidden(
+                  static_cast<std::uint32_t>(pin_len), chunk_spans);
+              for (std::size_t k = 0; k < chunk_u.size(); ++k) {
+                const std::size_t ui = chunk_u[k];
+                const auto* row = all_rows[unique_indices[ui]];
+                const std::span<const float> hidden(
+                    hiddens.data() + (k * hidden_size), hidden_size);
+                if (row->kind == JudgmentKind::kNoul) {
+                  candidate_logits.resize(2);
+                  codebook_.Score(hidden, /*row_offset=*/0, candidate_logits,
+                                  normed_scratch_);
+                } else {
+                  const std::size_t n = row->candidates.size();
+                  candidate_logits.resize(n);
+                  codebook_.Score(hidden, /*row_offset=*/2, candidate_logits,
+                                  normed_scratch_);
+                }
+                unique_dists[ui] = CalibratedDistribution(
+                    candidate_logits, row->kind, calibration_);
+              }
+            } else if (chunk_u.size() == 1) {
+              score_one_sequential(chunk_u[0]);
+            } else {
+              score_one_sequential(u++);
+            }
+          }
+        }
+      }
+      if (!used_batched) {
+        (void)seqs_;
+        for (std::size_t u = 0; u < unique_indices.size(); ++u) {
+          score_one_sequential(u);
+        }
       }
     } catch (const ext::DecisionCancelledError&) {
       recover_cancelled();
