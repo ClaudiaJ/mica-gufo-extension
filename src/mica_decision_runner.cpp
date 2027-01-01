@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -44,6 +45,20 @@ constexpr bool kHasSharedPrefixSuffixHidden = requires(
     e.ForwardSharedPrefixSuffixHidden(pin_len, suffixes)
   } -> std::convertible_to<std::vector<float>>;
 };
+
+template<typename Executor>
+std::vector<float> CallSharedPrefixSuffixHidden(
+    Executor& exec, std::uint32_t pin_len,
+    std::span<const std::span<const tokenization::TokenId>> suffixes) {
+  if constexpr (kHasSharedPrefixSuffixHidden<Executor>) {
+    return exec.ForwardSharedPrefixSuffixHidden(pin_len, suffixes);
+  } else {
+    (void)exec;
+    (void)pin_len;
+    (void)suffixes;
+    return {};
+  }
+}
 
 struct CancellationGuard {
   hip::QwenGpuExecutor* executor;
@@ -350,8 +365,23 @@ public:
               ++u;
             }
             if (chunk_u.size() >= 2) {
-              const auto hiddens = executor_->ForwardSharedPrefixSuffixHidden(
-                  static_cast<std::uint32_t>(pin_len), chunk_spans);
+              std::vector<float> hiddens;
+              if (is_cancelled &&
+                  (chunk_tokens >= kInFlightCancelMinTokens ||
+                   pin_len >= kInFlightCancelMinTokens)) {
+                CancellationGuard guard(executor_.get(), is_cancelled);
+                hiddens = CallSharedPrefixSuffixHidden(
+                    *executor_, static_cast<std::uint32_t>(pin_len),
+                    chunk_spans);
+              } else {
+                hiddens = CallSharedPrefixSuffixHidden(
+                    *executor_, static_cast<std::uint32_t>(pin_len),
+                    chunk_spans);
+              }
+              if (hiddens.size() != chunk_u.size() * hidden_size) {
+                throw std::runtime_error(
+                    "Mica batched hidden state size mismatch");
+              }
               for (std::size_t k = 0; k < chunk_u.size(); ++k) {
                 const std::size_t ui = chunk_u[k];
                 const auto* row = all_rows[unique_indices[ui]];
