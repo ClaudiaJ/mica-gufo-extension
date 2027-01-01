@@ -11,33 +11,32 @@ Out-of-tree [Gufo](https://github.com/gufo-org/gufo) decision extension for
 - **Platforms:** Linux (`gfx1151` / ROCm HIP for inference; CPU-only builds
   compile GPU-free probes and contract tests and report `mica-4b` as
   `available=false`)
-- **Gufo API floor:** `>= 0.3.156` (`pr/decision-api-errors-cancel` +
-  `pr/qwen-hip-export` + `pr/qwen-upper-stale-prefill`, plus `pr/qwen-wmma-16h`
-  for `{16, 4, 256}` WMMA FlashAttention, depending on in-tree `qwen`)
+- **Gufo API floor:** `>= 0.3.157` (**stock upstream `gufo-org/gufo`**, zero
+  fork patches required: uses merged `#2747` `<gufo/ext/ggml_dequant.hpp>`,
+  `#2758` `DecideCancellable` / `400 context_length_exceeded`, `#2759`
+  `gufo::qwen_hip` export, and `#2760` 16-head WMMA FlashAttention).
 
-## Features (v0.2.0)
+## Features (v0.3.0)
 
-- Exact single-pass prefill + packed 257-row codebook (`No`/`Yes` + `A..IM`)
-  with `ComputeSubsetLogits` for zero wasted vocab matmul work.
-- Opt-in `--long-input` upper-stale prefill (`cut=20, ext=128` for prompts over
-  1,024 tokens) with single-slot bounded snapshot VRAM and incremental
-  `long_start` caching for growing multi-turn transcripts (`4.16×–4.83×`
-  per-turn speedup, `0.00e+00` delta vs cold).
-- Two-tier prefix caching: fixed system-header snapshot + shared `<state>`
-  snapshot across questions and across consecutive requests sharing the same
-  state.
-- Shared-prefix parallel suffix batching (`--seqs N`, default `8`; `1` disables
-  batching) via `ForwardSharedPrefixSuffixBatch`.
+- **100% stock-upstream exact prefill** with `{16, 4, 256}` WMMA FlashAttention
+  (`19.58×` speedup at 14.3K tokens on `gfx1151`) and host-decoded 257-row
+  codebook scoring (`No`/`Yes` + `A..IM`, via promised `gufo::quant::DequantizeRow`
+  and `CopyLastHidden()`) — zero wasted 248K-vocab GPU matmul work.
+- Two-tier exact prefix caching: fixed system-header snapshot + shared `<state>`
+  snapshot across questions and across consecutive requests sharing or growing
+  the same state.
 - Full `/v1/systemone` primitives: `Noul`, single `Choice`, `multi: true`
   `Choice` (with exact Poisson-binomial `count_distribution` and
   `expected_count`), `Score` (with optional `allow_cannot_grade`), per-question
   `abstain_threshold`, and `--calibration` JSON (`temperature` + optional
   `noul_logit_bias`).
 - Structured HTTP error & cancellation handling: `400` on invalid requests
-  (including top-level `abstain_threshold`), `422 invalid_request_error`
-  (`code: "input_too_long"`) when rendered prompt exceeds context, and `499` on
-  cooperative in-flight client cancellation.
+  (including top-level `abstain_threshold` and `code: "context_length_exceeded"`
+  when rendered prompt exceeds context), and `499` on cooperative in-flight
+  client cancellation.
 - Strict ZWSP special-token escaping and exact `</state>` boundary tracking.
+- *(Experimental `--long-input` approximate upper-layer prefill lives on the
+  isolated `experimental/long-input` branch.)*
 
 ## Model Weights
 
@@ -108,6 +107,13 @@ python3 tests/functional/d1_mica.py --url http://127.0.0.1:8080
 
 ## Release History
 
+- `0.3.0`: **100% stock-upstream Gufo (`>= 0.3.157`)** — zero fork patches;
+  host-decoded 257-row codebook scoring via promised `gufo::quant::DequantizeRow`
+  + `CopyLastHidden()`, upstream WMMA-16 exact prefill (`#2760`), and `400
+  context_length_exceeded` (`#2758`). Experimental `--long-input` moved to the
+  `experimental/long-input` branch.
+- `0.2.0`: Added opt-in `--long-input` (`cut=20, ext=128`) + incremental
+  `long_start` caching (preserved on `experimental/long-input`).
 - `0.1.0`: Initial standalone external extension ported from `pr/mica-v05-4b`
   with pure public-API GPU-free probe, static + Linux module builds, and live
   `/v1/systemone` conformance suite (`tests/functional/d1_mica.py`).

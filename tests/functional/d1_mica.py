@@ -10,7 +10,7 @@ Exercises:
   6. Per-question `abstain_threshold` (triggers `abstain: true` + `confidence_pmax`)
   7. Top-level `abstain_threshold` -> HTTP 400
   8. Text-only rejection (`images: []`) -> HTTP 400
-  9. Oversized input exceeding context -> HTTP 422 (`invalid_request_error`, `input_too_long`)
+  9. Oversized input exceeding context -> HTTP 400 (`invalid_request_error`, `context_length_exceeded`)
  10. In-flight client disconnect -> HTTP 499 / server cancellation + clean post-cancel recovery
  11. `--seqs 8` batched shared-prefix suffix execution (>8 questions + agreement with single-question calls)
  12. Shared-state prefix cache reuse across consecutive requests
@@ -309,20 +309,20 @@ def run_suite(
     receipt["checks"]["images_400"] = {"status": status}
     print(f"[PASS] Text-only images rejection returned HTTP {status}")
 
-    # 5. Oversized input -> HTTP 422 invalid_request_error / input_too_long
+    # 5. Oversized input -> HTTP 400 invalid_request_error / context_length_exceeded
     oversized_state = build_long_text(int(context_tokens * 1.35) + 256, "oversized")
-    req_422 = {
+    req_400 = {
         "state": oversized_state,
         "questions": {"q": {"type": "noul", "instructions": "Does this exceed context?"}},
     }
-    status, body, _ = http_json(base_url, "POST", "/v1/systemone", req_422)
-    require(status == 422, f"oversized input expected 422, got {status}: {body}")
-    require(isinstance(body, dict) and isinstance(body.get("error"), dict), f"422 missing error object: {body}")
+    status, body, _ = http_json(base_url, "POST", "/v1/systemone", req_400)
+    require(status == 400, f"oversized input expected 400, got {status}: {body}")
+    require(isinstance(body, dict) and isinstance(body.get("error"), dict), f"400 missing error object: {body}")
     err_obj = body["error"]
-    require(err_obj.get("type") == "invalid_request_error", f"422 bad error.type: {err_obj}")
-    require(err_obj.get("code") == "input_too_long", f"422 bad error.code: {err_obj}")
-    receipt["checks"]["oversized_422"] = {"status": status, "error_type": err_obj.get("type"), "error_code": err_obj.get("code")}
-    print(f"[PASS] Oversized input returned HTTP 422 (type={err_obj.get('type')}, code={err_obj.get('code')})")
+    require(err_obj.get("type") == "invalid_request_error", f"400 bad error.type: {err_obj}")
+    require(err_obj.get("code") == "context_length_exceeded", f"400 bad error.code: {err_obj}")
+    receipt["checks"]["oversized_400"] = {"status": status, "error_type": err_obj.get("type"), "error_code": err_obj.get("code")}
+    print(f"[PASS] Oversized input returned HTTP 400 (type={err_obj.get('type')}, code={err_obj.get('code')})")
 
     # 6. --seqs 8 batching (>8 questions sharing one state) + agreement with single-question calls
     batch_state = build_long_text(350, "seqs8-batch") + " Final verdict: deployment approved by security and release teams."

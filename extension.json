@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "name": "mica",
-  "version": "0.2.0",
-  "api_version": ">= 0.3.156",
+  "version": "0.3.0",
+  "api_version": ">= 0.3.157",
   "entry": "mica_register",
   "registration_target": "gufo_mica",
   "depends": [
@@ -49,19 +49,7 @@
       "providers": [
         "mica-4b"
       ],
-      "help": "Parallel question suffixes per batched pass (default: 8; 1 disables batching)"
-    },
-    {
-      "name": "--long-input",
-      "type": "boolean",
-      "commands": [
-        "serve decision",
-        "decide"
-      ],
-      "providers": [
-        "mica-4b"
-      ],
-      "help": "Use upper-stale prefill (cut=20, ext=128) for prompts over 1024 tokens"
+      "help": "Parallel question suffixes per batched pass (default: 8; 1 disables batching; sequential on stock upstream until unified suffix-batch PR lands)"
     }
   ],
   "targets": {
